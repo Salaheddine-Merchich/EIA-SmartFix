@@ -243,7 +243,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Scan dependencies for CRITICAL CVEs (fail on CRITICAL)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: fs
           scan-ref: .
@@ -292,9 +292,10 @@ jobs:
           done
 
       - name: Validate Ansible playbook syntax
+        working-directory: infra/ansible
         run: |
           pip install --quiet ansible-core
-          ansible-playbook --syntax-check -i infra/ansible/inventory/hosts.ini.example infra/ansible/playbooks/site.yml
+          ansible-playbook --syntax-check -i inventory/hosts.ini.example playbooks/site.yml
 
       - name: Set up kubectl
         uses: azure/setup-kubectl@v4
@@ -369,7 +370,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ matrix.service }}
 
       - name: Scan built image with Trivy (fail on CRITICAL)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ${{ env.IMAGE_NAME }}:scan-${{ env.SHORT_SHA }}
           format: table

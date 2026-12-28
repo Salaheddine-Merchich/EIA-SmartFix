@@ -21,4 +21,5 @@ regexes = [
   '''CHANGE_ME_[A-Z0-9_]+''',
   '''dev-only-change-me-not-for-production-use-32chars''',
   '''test-secret-key-at-least-256-bits-long-for-jwt-signing-in-tests-only''',
+  '''var\.allowed_k8s_api_cidr''',
 ]

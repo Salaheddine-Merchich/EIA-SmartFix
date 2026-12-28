@@ -1,0 +1,76 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: eia-smartfix-dev
+
+resources:
+  - ../../base
+
+configMapGenerator:
+  - name: eia-smartfix-config
+    behavior: merge
+    options:
+      disableNameSuffixHash: true
+    literals:
+      - SPRING_PROFILES_ACTIVE=dev
+      - APP_COOKIE_SECURE=false
+      - CORS_ALLOWED_ORIGINS=https://dev.eia-smartfix.local
+
+images:
+  - name: ghcr.io/salaheddine-merchich/eia-smartfix-backend
+    newTag: develop
+  - name: ghcr.io/salaheddine-merchich/eia-smartfix-frontend
+    newTag: develop
+
+patches:
+  - target:
+      kind: Namespace
+      name: eia-smartfix
+    patch: |-
+      - op: replace
+        path: /metadata/name
+        value: eia-smartfix-dev
+  - target:
+      kind: Deployment
+      name: backend
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 1
+  - target:
+      kind: Deployment
+      name: frontend
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 1
+  - target:
+      kind: HorizontalPodAutoscaler
+      name: backend-hpa
+    patch: |-
+      - op: replace
+        path: /spec/minReplicas
+        value: 1
+      - op: replace
+        path: /spec/maxReplicas
+        value: 2
+  - target:
+      kind: HorizontalPodAutoscaler
+      name: frontend-hpa
+    patch: |-
+      - op: replace
+        path: /spec/minReplicas
+        value: 1
+      - op: replace
+        path: /spec/maxReplicas
+        value: 2
+  - target:
+      kind: Ingress
+      name: eia-smartfix-ingress
+    patch: |-
+      - op: replace
+        path: /spec/tls/0/hosts/0
+        value: dev.eia-smartfix.local
+      - op: replace
+        path: /spec/rules/0/host
+        value: dev.eia-smartfix.local

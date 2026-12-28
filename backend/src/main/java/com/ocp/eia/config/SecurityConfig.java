@@ -57,6 +57,12 @@ public class SecurityConfig {
                 )
                 .authorizeHttpRequests(auth -> {
                     auth.requestMatchers("/api/v1/auth/**").permitAll();
+                    auth.requestMatchers(
+                            "/actuator/health",
+                            "/actuator/health/**",
+                            "/actuator/info",
+                            "/actuator/prometheus"
+                    ).permitAll();
                     if (swaggerOpen) {
                         auth.requestMatchers(
                                 "/swagger-ui/**",

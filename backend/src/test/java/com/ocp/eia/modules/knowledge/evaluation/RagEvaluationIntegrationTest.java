@@ -148,7 +148,11 @@ class RagEvaluationIntegrationTest {
         RagEvaluationReport report = runner.run(List.of(evalCase));
 
         assertEquals(1, report.questionCount());
-        assertEquals(100.0, report.precisionAt1Percent());
+        RagEvaluationResult caseResult = report.caseResults().get(0);
+        assertTrue(caseResult.success(), "Eval failed: " + caseResult.errorMessage());
+        assertEquals(100.0, report.precisionAt1Percent(),
+                () -> "merged=" + caseResult.mergedCount() + ", filtered=" + caseResult.filteredCount()
+                        + ", retrieved=" + caseResult.retrievedIds());
         assertTrue(report.caseResults().get(0).hitAt1());
         assertTrue(report.caseResults().get(0).timings().textSearchMs() >= 0);
         assertNotNull(report.toTextReport());

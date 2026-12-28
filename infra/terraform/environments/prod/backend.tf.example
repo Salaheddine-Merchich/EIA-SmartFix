@@ -1,0 +1,10 @@
+# Copy to backend.tf after running infra/terraform/bootstrap to enable locked remote state (IaC-05).
+terraform {
+  backend "s3" {
+    bucket         = "CHANGE_ME_TFSTATE_BUCKET"
+    key            = "eia-smartfix/prod/terraform.tfstate"
+    region         = "eu-west-3"
+    dynamodb_table = "eia-smartfix-tfstate-lock"
+    encrypt        = true
+  }
+}

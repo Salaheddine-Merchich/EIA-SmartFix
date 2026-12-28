@@ -1,0 +1,90 @@
+name: Rollback Deployment (CD-02)
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Target Kubernetes environment"
+        required: true
+        type: choice
+        options:
+          - staging
+          - production
+          - dev
+        default: staging
+      service:
+        description: "Service to roll back"
+        required: true
+        type: choice
+        options:
+          - all
+          - backend
+          - frontend
+        default: all
+      revision:
+        description: "Optional revision number (leave empty for previous revision)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  rollback:
+    name: Rollback (${{ inputs.environment }} / ${{ inputs.service }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment:
+      name: ${{ inputs.environment }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up kubectl
+        uses: azure/setup-kubectl@v4
+        with:
+          version: "v1.31.0"
+
+      - name: Execute rollback (SLA < 5 min)
+        env:
+          KUBECONFIG_B64: ${{ secrets.KUBECONFIG_B64 }}
+          TARGET_ENV: ${{ inputs.environment }}
+          TARGET_SVC: ${{ inputs.service }}
+          TARGET_REV: ${{ inputs.revision }}
+        run: |
+          START_TS=$(date +%s)
+          case "$TARGET_ENV" in
+            dev) NAMESPACE="eia-smartfix-dev" ;;
+            staging) NAMESPACE="eia-smartfix-staging" ;;
+            production) NAMESPACE="eia-smartfix-prod" ;;
+            *) echo "Invalid environment: $TARGET_ENV"; exit 1 ;;
+          esac
+
+          if [ -z "$KUBECONFIG_B64" ]; then
+            echo "::error::KUBECONFIG_B64 secret is required to execute rollback against a live cluster."
+            exit 1
+          fi
+
+          echo "$KUBECONFIG_B64" | base64 -d > "$RUNNER_TEMP/kubeconfig"
+          export KUBECONFIG="$RUNNER_TEMP/kubeconfig"
+
+          if [ "$TARGET_SVC" = "all" ]; then
+            SERVICES="backend frontend"
+          else
+            SERVICES="$TARGET_SVC"
+          fi
+
+          for svc in $SERVICES; do
+            echo "=== Rollback deployment/$svc in namespace $NAMESPACE ==="
+            if [ -n "$TARGET_REV" ]; then
+              kubectl rollout undo "deployment/$svc" -n "$NAMESPACE" --to-revision="$TARGET_REV"
+            else
+              kubectl rollout undo "deployment/$svc" -n "$NAMESPACE"
+            fi
+            kubectl rollout status "deployment/$svc" -n "$NAMESPACE" --timeout=180s
+          done
+
+          ELAPSED=$(( $(date +%s) - START_TS ))
+          echo "### Rollback Completed in ${ELAPSED}s (SLA < 300s)" >> "$GITHUB_STEP_SUMMARY"
+          kubectl get deployments,pods -n "$NAMESPACE" >> "$GITHUB_STEP_SUMMARY"

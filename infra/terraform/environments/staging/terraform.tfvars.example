@@ -1,0 +1,7 @@
+aws_region           = "eu-west-3"
+availability_zone    = "eu-west-3a"
+allowed_ssh_cidr     = "203.0.113.10/32"
+allowed_k8s_api_cidr = "203.0.113.10/32"
+instance_type        = "t3.small"
+node_count           = 1
+ssh_public_key       = "ssh-ed25519 AAAA_CHANGE_ME_YOUR_PUBLIC_KEY staging@eia-smartfix"

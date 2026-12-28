@@ -1,0 +1,33 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: eia-backend-sa
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: eia-frontend-sa
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: eia-smartfix-reader
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["eia-smartfix-config"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: eia-backend-reader-binding
+subjects:
+  - kind: ServiceAccount
+    name: eia-backend-sa
+roleRef:
+  kind: Role
+  name: eia-smartfix-reader
+  apiGroup: rbac.authorization.k8s.io

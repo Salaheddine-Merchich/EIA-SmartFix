@@ -1,0 +1,36 @@
+---
+- name: Add Prometheus Community and Grafana Helm repositories
+  ansible.builtin.shell: |
+    set -euo pipefail
+    helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+    helm repo add grafana https://grafana.github.io/helm-charts
+    helm repo update
+  args:
+    executable: /bin/bash
+  changed_when: false
+
+- name: Install or upgrade kube-prometheus-stack (Prometheus + Grafana + Alertmanager)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    helm upgrade --install kube-prometheus-stack prometheus-community/kube-prometheus-stack \
+      --namespace monitoring \
+      --create-namespace \
+      --set prometheus.prometheusSpec.serviceMonitorSelectorNilUsesHelmValues=false \
+      --set alertmanager.enabled=true \
+      --set grafana.enabled=true \
+      --wait --timeout 5m
+  args:
+    executable: /bin/bash
+  changed_when: false
+
+- name: Install or upgrade Loki + Promtail stack (centralized logs)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    helm upgrade --install loki grafana/loki-stack \
+      --namespace monitoring \
+      --set promtail.enabled=true \
+      --set grafana.enabled=false \
+      --wait --timeout 5m
+  args:
+    executable: /bin/bash
+  changed_when: false

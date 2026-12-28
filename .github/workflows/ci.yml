@@ -295,6 +295,7 @@ jobs:
         working-directory: infra/ansible
         run: |
           pip install --quiet ansible-core
+          ansible-galaxy collection install community.general
           ansible-playbook --syntax-check -i inventory/hosts.ini.example playbooks/site.yml
 
       - name: Set up kubectl

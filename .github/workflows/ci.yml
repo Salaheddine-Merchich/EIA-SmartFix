@@ -294,8 +294,7 @@ jobs:
       - name: Validate Ansible playbook syntax
         working-directory: infra/ansible
         run: |
-          pip install --quiet ansible-core
-          ansible-galaxy collection install community.general
+          pip install --quiet ansible
           ansible-playbook --syntax-check -i inventory/hosts.ini.example playbooks/site.yml
 
       - name: Set up kubectl

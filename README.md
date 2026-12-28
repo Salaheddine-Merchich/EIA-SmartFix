@@ -10,8 +10,16 @@ Plateforme web collaborative pour la gestion, l'historisation et l'assistance IA
 | Backend | Java 21, Spring Boot 3.3, Spring Security JWT, JPA, Flyway, MapStruct, Spring AI |
 | Base de données | PostgreSQL 16 + pgvector (hôte : port **15432**) |
 | IA | Ollama (nomic-embed-text + llama3.2) — RAG on-premise |
-| Déploiement | Docker Compose |
-| CI | GitHub Actions (`.github/workflows/ci.yml`) — `mvn verify` + `npm test` / `build` sur `main` |
+| Déploiement | Docker Compose (local) & Kubernetes Kustomize (`dev`, `staging`, `prod`) |
+| IaC | Terraform (modules + état distant S3/DynamoDB) + Ansible (rôles idempotents) |
+| CI/CD & DevSecOps | GitHub Actions (`.github/workflows/`) — Gitleaks, Semgrep, JaCoCo, SonarQube, Trivy, GHCR, CD avec validation prod & rollback < 5 min |
+| Monitoring & Logs | Spring Boot Actuator + Prometheus + Grafana + Alertmanager + Loki/Promtail |
+
+## Chaîne DevOps (CI/CD, IaC, Cloud, Monitoring)
+
+- Guide complet d'installation, pipeline, rollback et tests d'alertes : [docs/DEVOPS.md](docs/DEVOPS.md)
+- Rapport de conformité au cahier des charges EMSI : [docs/RAPPORT_DEVOPS.md](docs/RAPPORT_DEVOPS.md)
+- Commandes rapides : `Makefile` (`make ci-local`, `make monitoring-up`, `make k8s-render`, `make infra-up ENV=staging`, `make rollback ENV=staging`, `make test-alerts`)
 
 ## Architecture
 
@@ -80,8 +88,8 @@ Checklist smoke démo : [docs/PRODUCTION_CHECKLIST.md](docs/PRODUCTION_CHECKLIST
 | Service | URL |
 |---------|-----|
 | Frontend (nginx) | http://127.0.0.1:80 |
-| Backend API | http://127.0.0.1:8080 |
-| Swagger (profil `dev` / override) | http://127.0.0.1:8080/swagger-ui.html |
+| Backend API (Compose, hôte) | http://127.0.0.1:18080 |
+| Swagger (profil `dev` / override) | http://127.0.0.1:18080/swagger-ui.html |
 | Ollama | réseau Docker uniquement (`http://ollama:11434`) |
 | PostgreSQL (hôte) | `127.0.0.1:15432` |
 

@@ -1,0 +1,78 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: eia-smartfix-backend
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: eia-smartfix
+spec:
+  namespaceSelector:
+    matchNames:
+      - eia-smartfix-dev
+      - eia-smartfix-staging
+      - eia-smartfix-prod
+  selector:
+    matchLabels:
+      app: backend
+  endpoints:
+    - port: management
+      path: /actuator/prometheus
+      interval: 15s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: eia-smartfix-alerts
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: eia-smartfix
+spec:
+  groups:
+    - name: eia_smartfix_k8s_alerts
+      rules:
+        - alert: BackendDown
+          expr: up{job="backend"} == 0
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "EIA SmartFix backend pod unreachable"
+            description: "Backend target {{ $labels.instance }} in {{ $labels.namespace }} is DOWN > 1m."
+        - alert: HighHttpErrorRate
+          expr: |
+            (
+              sum(rate(http_server_requests_seconds_count{application="eia-smartfix",status=~"5.."}[5m])) by (namespace)
+              /
+              clamp_min(sum(rate(http_server_requests_seconds_count{application="eia-smartfix"}[5m])) by (namespace), 0.001)
+            ) > 0.05
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "High 5xx error rate in {{ $labels.namespace }}"
+            description: "Error rate exceeded 5% for more than 2 minutes."
+        - alert: HighResponseLatencyP95
+          expr: |
+            histogram_quantile(
+              0.95,
+              sum(rate(http_server_requests_seconds_bucket{application="eia-smartfix"}[5m])) by (le, namespace)
+            ) > 0.3
+          for: 3m
+          labels:
+            severity: warning
+          annotations:
+            summary: "p95 latency > 300ms in {{ $labels.namespace }}"
+            description: "Current p95 response time exceeds 300ms SLA target."
+        - alert: HighPodMemoryUsage
+          expr: |
+            (
+              sum(container_memory_working_set_bytes{namespace=~"eia-smartfix-.*",container!=""}) by (namespace, pod)
+              /
+              sum(kube_pod_container_resource_limits{namespace=~"eia-smartfix-.*",resource="memory"}) by (namespace, pod)
+            ) > 0.85
+          for: 3m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Pod memory usage > 85% ({{ $labels.pod }})"
+            description: "Pod {{ $labels.pod }} in {{ $labels.namespace }} is above 85% of memory limit."

@@ -1,0 +1,10 @@
+---
+deploy_user: devops
+k3s_version: "v1.31.4+k3s1"
+k3s_namespaces:
+  - eia-smartfix-dev
+  - eia-smartfix-staging
+  - eia-smartfix-prod
+  - monitoring
+install_monitoring_stack: true
+helm_version: "v3.16.4"

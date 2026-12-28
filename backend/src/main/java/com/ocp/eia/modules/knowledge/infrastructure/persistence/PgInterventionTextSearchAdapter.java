@@ -106,7 +106,7 @@ public class PgInterventionTextSearchAdapter implements InterventionTextSearchPo
 
 
 
-        StringBuilder queryBuilder = new StringBuilder("""
+        StringBuilder queryBuilder = new StringBuilder(String.format(Locale.ROOT, """
 
                 SELECT i.id AS intervention_id,
 
@@ -166,7 +166,7 @@ public class PgInterventionTextSearchAdapter implements InterventionTextSearchPo
 
                 )
 
-                """.formatted(
+                """,
 
                 buildCodeMatchCase(likePatterns), CODE_MATCH_SCORE,
 

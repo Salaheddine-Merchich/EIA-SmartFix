@@ -1,0 +1,49 @@
+---
+- name: Check if K3s is already installed
+  ansible.builtin.stat:
+    path: /usr/local/bin/k3s
+  register: k3s_bin
+
+- name: Install K3s single-server cluster (idempotent)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="{{ k3s_version }}" sh -s - \
+      --write-kubeconfig-mode 640
+  args:
+    executable: /bin/bash
+  when: not k3s_bin.stat.exists
+
+- name: Ensure K3s service is active and enabled
+  ansible.builtin.service:
+    name: k3s
+    state: started
+    enabled: true
+
+- name: Check if Helm is already installed
+  ansible.builtin.command: which helm
+  register: helm_check
+  changed_when: false
+  failed_when: false
+
+- name: Install Helm (idempotent)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | DESIRED_VERSION="{{ helm_version }}" bash
+  args:
+    executable: /bin/bash
+  when: helm_check.rc != 0
+
+- name: Ensure application and monitoring namespaces exist
+  ansible.builtin.command: "kubectl create namespace {{ item }} --dry-run=client -o yaml"
+  register: ns_manifests
+  loop: "{{ k3s_namespaces }}"
+  changed_when: false
+
+- name: Apply namespaces idempotently
+  ansible.builtin.shell: |
+    set -euo pipefail
+    kubectl create namespace "{{ item }}" --dry-run=client -o yaml | kubectl apply -f -
+  args:
+    executable: /bin/bash
+  loop: "{{ k3s_namespaces }}"
+  changed_when: false

@@ -25,3 +25,11 @@ app:
     path: ./target/test-documents
   knowledge:
     enabled: false
+
+management:
+  server:
+    port: 0
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus

@@ -1,18 +1,93 @@
-name: CI
+name: CI/CD Pipeline
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
+      - develop
+      - staging
+      - "feat/**"
+      - "fix/**"
+      - "chore/**"
+    tags:
+      - "v*"
   pull_request:
-    branches: [main]
+    branches:
+      - main
+      - develop
+      - staging
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
+  packages: write
+  security-events: write
+
+env:
+  REGISTRY: ghcr.io
+  JAVA_VERSION: "21"
+  NODE_VERSION: "20"
 
 jobs:
-  backend:
-    name: Backend (Maven)
+  # ===========================================================================
+  # 1. Code Security (DevSecOps): Secret Detection + SAST
+  # ===========================================================================
+  secret-scan:
+    name: Secret Detection (Gitleaks)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run Gitleaks secret scan
+        run: |
+          docker run --rm \
+            -v "${{ github.workspace }}:/repo:ro" \
+            ghcr.io/gitleaks/gitleaks:v8.21.2 \
+            detect --source=/repo --config=/repo/.gitleaks.toml --verbose --redact
+
+  sast-semgrep:
+    name: SAST (Semgrep)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run Semgrep SAST scan (fail on ERROR/CRITICAL)
+        run: |
+          docker run --rm \
+            -v "${{ github.workspace }}:/src:ro" \
+            semgrep/semgrep:1.102.0 \
+            semgrep scan \
+              --config p/java \
+              --config p/typescript \
+              --config p/react \
+              --config p/owasp-top-ten \
+              --severity ERROR \
+              --error \
+              --exclude node_modules \
+              --exclude target \
+              --exclude dist \
+              /src/backend/src/main /src/frontend/src
+
+  # ===========================================================================
+  # 2. Build, Unit Tests, Coverage (CI-02) & Quality
+  # ===========================================================================
+  backend-ci:
+    name: Backend (Maven + Tests + JaCoCo)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
     defaults:
       run:
         working-directory: backend
@@ -24,15 +99,36 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "21"
+          java-version: ${{ env.JAVA_VERSION }}
           cache: maven
 
-      - name: Verify
+      - name: Compile, test, ArchUnit & generate JaCoCo coverage
         run: mvn -B verify
 
-  frontend:
-    name: Frontend (npm)
+      - name: Print JaCoCo coverage summary
+        if: always()
+        run: |
+          if [ -f target/site/jacoco/jacoco.csv ]; then
+            echo "### Backend JaCoCo Coverage" >> "$GITHUB_STEP_SUMMARY"
+            awk -F',' 'NR>1 {ic+=$4; im+=$3; bc+=$6; bm+=$5; lc+=$9; lm+=$8} END {
+              if (ic+im>0) printf "- Instructions: **%.1f%%** (%d/%d)\n", 100*ic/(ic+im), ic, ic+im;
+              if (bc+bm>0) printf "- Branches: **%.1f%%** (%d/%d)\n", 100*bc/(bc+bm), bc, bc+bm;
+              if (lc+lm>0) printf "- Lines: **%.1f%%** (%d/%d)\n", 100*lc/(lc+lm), lc, lc+lm;
+            }' target/site/jacoco/jacoco.csv >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload backend coverage report
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-jacoco-coverage
+          path: backend/target/site/jacoco/
+          retention-days: 14
+
+  frontend-ci:
+    name: Frontend (Lint + Tests + Coverage + Build)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     defaults:
       run:
         working-directory: frontend
@@ -43,15 +139,410 @@ jobs:
       - name: Set up Node 20
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Test
-        run: npm test
+      - name: Static lint (oxlint)
+        run: npm run lint
 
-      - name: Build
+      - name: Run unit tests with coverage
+        run: |
+          if node -e "require.resolve('@vitest/coverage-v8')" 2>/dev/null; then
+            npx vitest run --coverage
+          else
+            npm test
+            echo "Note: install @vitest/coverage-v8 matching vitest version for lcov output" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Build production bundle (TypeScript + Vite)
         run: npm run build
+
+      - name: Upload frontend coverage report
+        if: hashFiles('frontend/coverage/**') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-vitest-coverage
+          path: frontend/coverage/
+          retention-days: 14
+
+  # ===========================================================================
+  # 3. Code Quality Analysis (CI-03: SonarQube / SonarCloud)
+  # ===========================================================================
+  sonarqube:
+    name: SonarQube Code Quality
+    runs-on: ubuntu-latest
+    needs: [backend-ci, frontend-ci]
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download backend JaCoCo coverage
+        uses: actions/download-artifact@v4
+        with:
+          name: backend-jacoco-coverage
+          path: backend/target/site/jacoco/
+
+      - name: Download frontend coverage (if present)
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: frontend-vitest-coverage
+          path: frontend/coverage/
+
+      - name: Check SonarQube configuration
+        id: check_sonar
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+        run: |
+          if [ -n "$SONAR_TOKEN" ] && [ -n "$SONAR_HOST_URL" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "SonarQube secrets (SONAR_TOKEN / SONAR_HOST_URL) not configured yet — skipping remote upload." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Set up Java 21 for scanner compilation
+        if: steps.check_sonar.outputs.configured == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+
+      - name: Compile backend classes for SonarQube
+        if: steps.check_sonar.outputs.configured == 'true'
+        working-directory: backend
+        run: mvn -B test-compile
+
+      - name: Run SonarQube Scan
+        if: steps.check_sonar.outputs.configured == 'true'
+        uses: SonarSource/sonarqube-scan-action@v4
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+
+  # ===========================================================================
+  # 4. Dependency Vulnerability Scan (SCA) & IaC/Dockerfile Validation
+  # ===========================================================================
+  dependency-scan:
+    name: Dependency Scan (Trivy FS)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Scan dependencies for CRITICAL CVEs (fail on CRITICAL)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,misconfig
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+          skip-dirs: .git,backups
+
+  iac-validate:
+    name: IaC, Dockerfile & Kubernetes Validation
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Lint Backend Dockerfile (Hadolint)
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: backend/Dockerfile
+          failure-threshold: error
+
+      - name: Lint Frontend Dockerfile (Hadolint)
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: frontend/Dockerfile
+          failure-threshold: error
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+
+      - name: Terraform format check
+        run: terraform fmt -check -recursive infra/terraform
+
+      - name: Terraform validate (dev, staging, prod)
+        run: |
+          for env in dev staging prod; do
+            echo "=== Validating Terraform env: $env ==="
+            terraform -chdir="infra/terraform/environments/$env" init -backend=false -input=false
+            terraform -chdir="infra/terraform/environments/$env" validate
+          done
+
+      - name: Validate Ansible playbook syntax
+        working-directory: infra/ansible
+        run: |
+          pip install --quiet ansible
+          ansible-playbook --syntax-check -i inventory/hosts.ini.example playbooks/site.yml
+
+      - name: Set up kubectl
+        uses: azure/setup-kubectl@v4
+        with:
+          version: "v1.31.0"
+
+      - name: Validate Kubernetes Kustomize overlays (dev, staging, prod)
+        run: |
+          for env in dev staging prod; do
+            echo "=== Rendering Kustomize overlay: $env ==="
+            kubectl kustomize "infra/k8s/overlays/$env" > "/tmp/rendered-$env.yaml"
+            test -s "/tmp/rendered-$env.yaml"
+          done
+
+      - name: Validate Prometheus & Alertmanager rules syntax
+        run: |
+          docker run --rm --entrypoint promtool \
+            -v "${{ github.workspace }}/infra/monitoring:/monitoring:ro" \
+            prom/prometheus:v2.55.1 \
+            check config /monitoring/prometheus/prometheus.yml
+          docker run --rm --entrypoint promtool \
+            -v "${{ github.workspace }}/infra/monitoring:/monitoring:ro" \
+            prom/prometheus:v2.55.1 \
+            check rules /monitoring/prometheus/alerts.yml
+
+  # ===========================================================================
+  # 5. Build, Trivy Image Scan & Push Versioned Docker Images (CI-04)
+  # ===========================================================================
+  build-scan-push:
+    name: Docker Build, Scan & Push (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    needs: [secret-scan, sast-semgrep, backend-ci, frontend-ci, dependency-scan, iac-validate]
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [backend, frontend]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Compute lowercase GHCR image name
+        run: |
+          OWNER="${GITHUB_REPOSITORY_OWNER,,}"
+          echo "IMAGE_NAME=${{ env.REGISTRY }}/${OWNER}/eia-smartfix-${{ matrix.service }}" >> "$GITHUB_ENV"
+          echo "SHORT_SHA=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_ENV"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Generate versioned Docker metadata & tags
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE_NAME }}
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,prefix=sha-,format=short
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build Docker image locally for security scan
+        uses: docker/build-push-action@v6
+        with:
+          context: ./${{ matrix.service }}
+          file: ./${{ matrix.service }}/Dockerfile
+          load: true
+          push: false
+          tags: ${{ env.IMAGE_NAME }}:scan-${{ env.SHORT_SHA }}
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+      - name: Scan built image with Trivy (fail on CRITICAL)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE_NAME }}:scan-${{ env.SHORT_SHA }}
+          format: table
+          severity: CRITICAL
+          ignore-unfixed: true
+          trivyignores: .trivyignore
+          exit-code: "1"
+
+      - name: Log in to GitHub Container Registry (GHCR)
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push versioned image to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@v6
+        with:
+          context: ./${{ matrix.service }}
+          file: ./${{ matrix.service }}/Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.service }}
+
+  # ===========================================================================
+  # 6. Continuous Delivery (CD-01): Auto Dev/Staging, Manual Approval for Prod
+  # ===========================================================================
+  deploy-dev:
+    name: Deploy to DEV (automatic)
+    runs-on: ubuntu-latest
+    needs: [build-scan-push]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    environment:
+      name: dev
+      url: https://dev.eia-smartfix.local
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up kubectl
+        uses: azure/setup-kubectl@v4
+        with:
+          version: "v1.31.0"
+
+      - name: Deploy Kustomize overlay (dev)
+        env:
+          KUBECONFIG_B64: ${{ secrets.KUBECONFIG_B64 }}
+        run: |
+          OWNER="${GITHUB_REPOSITORY_OWNER,,}"
+          TAG="sha-$(git rev-parse --short=7 HEAD)"
+          NAMESPACE="eia-smartfix-dev"
+          if [ -z "$KUBECONFIG_B64" ]; then
+            echo "::warning::KUBECONFIG_B64 not set — running client-side manifest render only."
+            kubectl kustomize infra/k8s/overlays/dev > /tmp/dev-manifest.yaml
+            echo "### DEV Deployment (Dry-Run)" >> "$GITHUB_STEP_SUMMARY"
+            echo "Rendered manifest validated for tag \`$TAG\`. Configure \`KUBECONFIG_B64\` secret to deploy to cluster." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "$KUBECONFIG_B64" | base64 -d > "$RUNNER_TEMP/kubeconfig"
+          export KUBECONFIG="$RUNNER_TEMP/kubeconfig"
+          cd infra/k8s/overlays/dev
+          kubectl kustomize . | sed \
+            -e "s|ghcr.io/salaheddine-merchich/eia-smartfix-backend:.*|ghcr.io/${OWNER}/eia-smartfix-backend:${TAG}|g" \
+            -e "s|ghcr.io/salaheddine-merchich/eia-smartfix-frontend:.*|ghcr.io/${OWNER}/eia-smartfix-frontend:${TAG}|g" \
+            | kubectl apply -f -
+          if ! kubectl rollout status deployment/backend -n "$NAMESPACE" --timeout=180s || \
+             ! kubectl rollout status deployment/frontend -n "$NAMESPACE" --timeout=180s; then
+            echo "::error::DEV rollout failed — executing automatic rollback!"
+            kubectl rollout undo deployment/backend -n "$NAMESPACE" || true
+            kubectl rollout undo deployment/frontend -n "$NAMESPACE" || true
+            exit 1
+          fi
+
+  deploy-staging:
+    name: Deploy to STAGING / Recette (automatic)
+    runs-on: ubuntu-latest
+    needs: [build-scan-push]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/staging')
+    environment:
+      name: staging
+      url: https://staging.eia-smartfix.local
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up kubectl
+        uses: azure/setup-kubectl@v4
+        with:
+          version: "v1.31.0"
+
+      - name: Deploy Kustomize overlay (staging / recette)
+        env:
+          KUBECONFIG_B64: ${{ secrets.KUBECONFIG_B64 }}
+        run: |
+          OWNER="${GITHUB_REPOSITORY_OWNER,,}"
+          TAG="sha-$(git rev-parse --short=7 HEAD)"
+          NAMESPACE="eia-smartfix-staging"
+          if [ -z "$KUBECONFIG_B64" ]; then
+            echo "::warning::KUBECONFIG_B64 not set — running client-side manifest render only."
+            kubectl kustomize infra/k8s/overlays/staging > /tmp/staging-manifest.yaml
+            echo "### STAGING (Recette) Deployment (Dry-Run)" >> "$GITHUB_STEP_SUMMARY"
+            echo "Rendered manifest validated for tag \`$TAG\`. Configure \`KUBECONFIG_B64\` secret to deploy to cluster." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "$KUBECONFIG_B64" | base64 -d > "$RUNNER_TEMP/kubeconfig"
+          export KUBECONFIG="$RUNNER_TEMP/kubeconfig"
+          cd infra/k8s/overlays/staging
+          kubectl kustomize . | sed \
+            -e "s|ghcr.io/salaheddine-merchich/eia-smartfix-backend:.*|ghcr.io/${OWNER}/eia-smartfix-backend:${TAG}|g" \
+            -e "s|ghcr.io/salaheddine-merchich/eia-smartfix-frontend:.*|ghcr.io/${OWNER}/eia-smartfix-frontend:${TAG}|g" \
+            | kubectl apply -f -
+          if ! kubectl rollout status deployment/backend -n "$NAMESPACE" --timeout=180s || \
+             ! kubectl rollout status deployment/frontend -n "$NAMESPACE" --timeout=180s; then
+            echo "::error::STAGING rollout failed — executing automatic rollback!"
+            kubectl rollout undo deployment/backend -n "$NAMESPACE" || true
+            kubectl rollout undo deployment/frontend -n "$NAMESPACE" || true
+            exit 1
+          fi
+          echo "### STAGING (Recette) Deployed" >> "$GITHUB_STEP_SUMMARY"
+          echo "Deployed image tag \`$TAG\` to namespace \`$NAMESPACE\`." >> "$GITHUB_STEP_SUMMARY"
+
+  deploy-production:
+    name: Deploy to PRODUCTION (manual approval required)
+    runs-on: ubuntu-latest
+    needs: [deploy-staging]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    # Configure required reviewers on GitHub Environment "production"
+    # (Settings -> Environments -> production -> Required reviewers)
+    environment:
+      name: production
+      url: https://eia-smartfix.local
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up kubectl
+        uses: azure/setup-kubectl@v4
+        with:
+          version: "v1.31.0"
+
+      - name: Deploy Kustomize overlay (production) with auto-rollback on failure
+        env:
+          KUBECONFIG_B64: ${{ secrets.KUBECONFIG_B64 }}
+        run: |
+          OWNER="${GITHUB_REPOSITORY_OWNER,,}"
+          TAG="sha-$(git rev-parse --short=7 HEAD)"
+          NAMESPACE="eia-smartfix-prod"
+          if [ -z "$KUBECONFIG_B64" ]; then
+            echo "::warning::KUBECONFIG_B64 not set — running client-side manifest render only."
+            kubectl kustomize infra/k8s/overlays/prod > /tmp/prod-manifest.yaml
+            echo "### PRODUCTION Deployment (Dry-Run)" >> "$GITHUB_STEP_SUMMARY"
+            echo "Rendered manifest validated for tag \`$TAG\`. Configure \`KUBECONFIG_B64\` and environment reviewers for live rollout." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "$KUBECONFIG_B64" | base64 -d > "$RUNNER_TEMP/kubeconfig"
+          export KUBECONFIG="$RUNNER_TEMP/kubeconfig"
+          cd infra/k8s/overlays/prod
+          kubectl kustomize . | sed \
+            -e "s|ghcr.io/salaheddine-merchich/eia-smartfix-backend:.*|ghcr.io/${OWNER}/eia-smartfix-backend:${TAG}|g" \
+            -e "s|ghcr.io/salaheddine-merchich/eia-smartfix-frontend:.*|ghcr.io/${OWNER}/eia-smartfix-frontend:${TAG}|g" \
+            | kubectl apply -f -
+          if ! kubectl rollout status deployment/backend -n "$NAMESPACE" --timeout=180s || \
+             ! kubectl rollout status deployment/frontend -n "$NAMESPACE" --timeout=180s; then
+            echo "::error::PRODUCTION rollout failed — executing automatic rollback (<5 min)!"
+            kubectl rollout undo deployment/backend -n "$NAMESPACE" || true
+            kubectl rollout undo deployment/frontend -n "$NAMESPACE" || true
+            kubectl rollout status deployment/backend -n "$NAMESPACE" --timeout=120s || true
+            kubectl rollout status deployment/frontend -n "$NAMESPACE" --timeout=120s || true
+            exit 1
+          fi
+          echo "### PRODUCTION Deployed" >> "$GITHUB_STEP_SUMMARY"
+          echo "Deployed image tag \`$TAG\` to namespace \`$NAMESPACE\`." >> "$GITHUB_STEP_SUMMARY"

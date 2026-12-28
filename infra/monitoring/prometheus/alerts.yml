@@ -1,0 +1,82 @@
+groups:
+  - name: eia_smartfix_sla_alerts
+    rules:
+      # 1. Availability target: 99.5% — detection < 5 min
+      - alert: BackendDown
+        expr: up{job="eia-smartfix-backend"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: backend
+        annotations:
+          summary: "EIA SmartFix Backend is DOWN"
+          description: "The Spring Boot backend ({{ $labels.instance }}) has been unreachable for more than 1 minute (SLA availability target: 99.5%)."
+
+      # 2. HTTP 5xx Error Rate
+      - alert: HighHttpErrorRate
+        expr: |
+          (
+            sum(rate(http_server_requests_seconds_count{application="eia-smartfix",status=~"5.."}[5m]))
+            /
+            clamp_min(sum(rate(http_server_requests_seconds_count{application="eia-smartfix"}[5m])), 0.001)
+          ) > 0.05
+        for: 2m
+        labels:
+          severity: critical
+          service: backend
+        annotations:
+          summary: "High HTTP 5xx error rate (> 5%)"
+          description: "Backend 5xx error rate is {{ $value | humanizePercentage }} over the last 5 minutes."
+
+      # 3. Latency target: < 300 ms (p95)
+      - alert: HighResponseLatencyP95
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum(rate(http_server_requests_seconds_bucket{application="eia-smartfix"}[5m])) by (le)
+          ) > 0.3
+        for: 3m
+        labels:
+          severity: warning
+          service: backend
+        annotations:
+          summary: "Backend p95 response latency above 300ms SLA"
+          description: "Current p95 latency is {{ $value | humanizeDuration }} (SLA target: < 300ms)."
+
+      # 4. CPU saturation
+      - alert: HighCpuUsage
+        expr: process_cpu_usage{job="eia-smartfix-backend"} > 0.80
+        for: 3m
+        labels:
+          severity: warning
+          service: backend
+        annotations:
+          summary: "High CPU usage on backend (> 80%)"
+          description: "Backend CPU usage is {{ $value | humanizePercentage }} for more than 3 minutes."
+
+      # 5. JVM Memory pressure
+      - alert: HighJvmMemoryUsage
+        expr: |
+          (
+            sum(jvm_memory_used_bytes{job="eia-smartfix-backend",area="heap"})
+            /
+            sum(jvm_memory_max_bytes{job="eia-smartfix-backend",area="heap"})
+          ) > 0.85
+        for: 3m
+        labels:
+          severity: warning
+          service: backend
+        annotations:
+          summary: "High JVM Heap memory usage (> 85%)"
+          description: "Backend JVM heap utilization is {{ $value | humanizePercentage }}."
+
+      # 6. PostgreSQL unavailable
+      - alert: PostgresDown
+        expr: pg_up == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: postgres
+        annotations:
+          summary: "PostgreSQL database is DOWN"
+          description: "PostgreSQL exporter reports database unreachable for more than 1 minute."

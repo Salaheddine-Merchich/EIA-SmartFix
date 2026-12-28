@@ -70,9 +70,10 @@ Documents knowledge techniques : pas d’API CRUD de mise à jour — indexation
 |---------|------------|
 | Frontend Vite (local) | http://localhost:3000 |
 | Frontend Docker | http://localhost:80 |
-| Backend | http://localhost:8080 |
+| Backend Docker (hôte) | http://127.0.0.1:18080 |
+| Backend Maven local | http://localhost:8080 |
 | PostgreSQL (hôte) | `localhost:15432` |
-| Ollama | http://localhost:11434 |
+| Ollama | réseau Docker (`http://ollama:11434`) |
 
 ```bash
 # Local

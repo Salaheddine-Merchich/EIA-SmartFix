@@ -109,10 +109,47 @@ resource "aws_security_group" "k3s_node" {
   }
 
   egress {
-    description = "Outbound traffic"
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
+    description = "Outbound HTTPS (registries, APT, ACME)"
+    from_port   = 443
+    to_port     = 443
+    protocol    = "tcp"
+    #trivy:ignore:AVD-AWS-0104 K3s nodes must pull images from GHCR/Docker Hub and TLS certs
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  egress {
+    description = "Outbound HTTP (APT mirrors, ACME HTTP-01)"
+    from_port   = 80
+    to_port     = 80
+    protocol    = "tcp"
+    #trivy:ignore:AVD-AWS-0104 Required for OS package mirrors and Let's Encrypt HTTP-01
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  egress {
+    description = "Outbound DNS (UDP)"
+    from_port   = 53
+    to_port     = 53
+    protocol    = "udp"
+    #trivy:ignore:AVD-AWS-0104 Required for external DNS resolution
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  egress {
+    description = "Outbound DNS (TCP)"
+    from_port   = 53
+    to_port     = 53
+    protocol    = "tcp"
+    #trivy:ignore:AVD-AWS-0104 Required for external DNS resolution
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  egress {
+    description = "Outbound NTP"
+    from_port   = 123
+    to_port     = 123
+    protocol    = "udp"
+    #trivy:ignore:AVD-AWS-0104 Required for cluster clock synchronization
     cidr_blocks = ["0.0.0.0/0"]
   }
 

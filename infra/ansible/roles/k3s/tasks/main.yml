@@ -4,11 +4,12 @@
     path: /usr/local/bin/k3s
   register: k3s_bin
 
-- name: Install K3s single-server cluster (idempotent)
+- name: Install K3s server control plane (idempotent)
   ansible.builtin.shell: |
     set -euo pipefail
-    curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="{{ k3s_version }}" sh -s - \
-      --write-kubeconfig-mode 640
+    curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="{{ k3s_version }}" sh -s - server \
+      --write-kubeconfig-mode 640 \
+      --tls-san "{{ ansible_host }}"
   args:
     executable: /bin/bash
   when: not k3s_bin.stat.exists
@@ -18,6 +19,23 @@
     name: k3s
     state: started
     enabled: true
+
+- name: Wait for K3s node token file
+  ansible.builtin.wait_for:
+    path: /var/lib/rancher/k3s/server/node-token
+    state: present
+    timeout: 60
+
+- name: Read K3s cluster join token for agents
+  ansible.builtin.slurp:
+    src: /var/lib/rancher/k3s/server/node-token
+  register: k3s_token_raw
+  no_log: true
+
+- name: Expose decoded K3s join token as host fact
+  ansible.builtin.set_fact:
+    k3s_node_token: "{{ k3s_token_raw.content | b64decode | trim }}"
+  no_log: true
 
 - name: Check if Helm is already installed
   ansible.builtin.command: which helm
@@ -33,13 +51,7 @@
     executable: /bin/bash
   when: helm_check.rc != 0
 
-- name: Ensure application and monitoring namespaces exist
-  ansible.builtin.command: "kubectl create namespace {{ item }} --dry-run=client -o yaml"
-  register: ns_manifests
-  loop: "{{ k3s_namespaces }}"
-  changed_when: false
-
-- name: Apply namespaces idempotently
+- name: Apply application and monitoring namespaces idempotently
   ansible.builtin.shell: |
     set -euo pipefail
     kubectl create namespace "{{ item }}" --dry-run=client -o yaml | kubectl apply -f -

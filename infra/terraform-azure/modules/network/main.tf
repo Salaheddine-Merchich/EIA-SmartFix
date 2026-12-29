@@ -32,25 +32,27 @@ resource "azurerm_network_security_group" "k3s" {
   }
 
   security_rule {
-    name                       = "allow-http"
-    priority                   = 110
-    direction                  = "Inbound"
-    access                     = "Allow"
-    protocol                   = "Tcp"
-    source_port_range          = "*"
-    destination_port_range     = "80"
+    name                   = "allow-http"
+    priority               = 110
+    direction              = "Inbound"
+    access                 = "Allow"
+    protocol               = "Tcp"
+    source_port_range      = "*"
+    destination_port_range = "80"
+    #trivy:ignore:AVD-AZU-0047 Public HTTP ingress required for K3s nginx-ingress & ACME HTTP-01
     source_address_prefix      = "*"
     destination_address_prefix = "*"
   }
 
   security_rule {
-    name                       = "allow-https"
-    priority                   = 120
-    direction                  = "Inbound"
-    access                     = "Allow"
-    protocol                   = "Tcp"
-    source_port_range          = "*"
-    destination_port_range     = "443"
+    name                   = "allow-https"
+    priority               = 120
+    direction              = "Inbound"
+    access                 = "Allow"
+    protocol               = "Tcp"
+    source_port_range      = "*"
+    destination_port_range = "443"
+    #trivy:ignore:AVD-AZU-0047 Public HTTPS ingress required for K3s nginx-ingress (staging/prod)
     source_address_prefix      = "*"
     destination_address_prefix = "*"
   }

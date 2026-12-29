@@ -20,6 +20,11 @@ resource "azurerm_storage_account" "backups" {
       days = var.backup_retention_days
     }
   }
+
+  network_rules {
+    default_action = "Deny"
+    bypass         = ["AzureServices"]
+  }
 }
 
 resource "azurerm_storage_container" "backups" {

@@ -56,6 +56,11 @@ resource "azurerm_storage_account" "tfstate" {
     versioning_enabled = true
   }
 
+  network_rules {
+    default_action = "Deny"
+    bypass         = ["AzureServices"]
+  }
+
   tags = {
     Project   = "eia-smartfix"
     ManagedBy = "terraform"

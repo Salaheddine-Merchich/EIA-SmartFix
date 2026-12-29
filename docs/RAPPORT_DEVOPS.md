@@ -69,3 +69,37 @@
 - **K3s sur AWS (Terraform + Ansible)** : Kubernetes léger adapté à une offre étudiante tout en respectant une architecture cloud réelle (VPC, sous-réseaux, Security Groups, IMDSv2, EBS chiffré, S3 backups, état distant verrouillé).
 - **Loki + Promtail** (p. 22) : beaucoup plus léger qu'ELK pour une stack étudiante et intégré nativement à Grafana.
 - **Semgrep** : SAST open-source fonctionnant aussi bien sur dépôt privé que public sans licence avancée.
+
+---
+
+## 4. Preuves d'exécution et métriques mesurées (28–29 décembre 2026)
+
+### A. Gouvernance GitHub & CI/CD
+- **Branche `main` protégée** : `protected: true`, `strict: true`, PR obligatoire, `enforce_admins: true`, **9 status checks requis**, force-push et suppression bloqués.
+- **Environnement `production` protégé** : `required_reviewers: ["Salaheddine-Merchich"]`, restreint aux branches protégées (`branch_policy`).
+- **Pipeline `ci.yml` vert sur `main`** (merge PR #6, commit `825a2e9`, durée `5m 52s`, `6 artifacts`) : Gitleaks, Semgrep, Maven/JaCoCo, Vitest/Build, Trivy FS, IaC/Hadolint/Terraform/Ansible/Kustomize/Promtool, SonarQube (skip propre sans token), Docker Build/Scan/Push GHCR (`backend` + `frontend`), `Deploy STAGING` et `Deploy PRODUCTION`.
+
+### B. Tests & couverture mesurée
+- **Backend** (`mvn -B verify`, incluant Testcontainers `pgvector:pg16` et ArchUnit) : **306 / 306 tests réussis** (0 échec, 0 erreur, 0 ignoré).
+- **Couverture JaCoCo** (`backend/target/site/jacoco/jacoco.csv`) : **70,9 % instructions** (14 834 / 20 910), **69,0 % lignes** (3 018 / 4 375), **54,2 % branches** (987 / 1 821).
+- **Frontend** (`oxlint` + `vitest` + `tsc/vite build`) : 0 erreur lint, **33 / 33 fichiers (82 tests réussis)**, build production OK.
+- **Correctif `Locale.ROOT`** : `PgInterventionTextSearchAdapter.java` corrigé pour garantir le séparateur décimal `.` en SQL sur JVM locale française.
+- **RAG benchmark live** (`/api/v1/ai/assist`, Ollama local) : latence moyenne **237,7 ms** (< 300 ms SLA, min 92 ms, max 1 951 ms à froid), **`Precision@3` = 16 / 20 (80 %)**.
+
+### C. Déploiement Kubernetes réel (`kind` v1.37.0) & Rollback (CD-02)
+- **`eia-smartfix-staging` (recette)** : `backend 2/2`, `frontend 2/2`, `postgres 1/1` (`13` tables migrées par Flyway v28), `/healthz` `HTTP 200`, `/actuator/health/readiness` `{"status":"UP"}`, proxy `frontend -> /api/v1/equipment` `HTTP 401 UNAUTHORIZED` (ConfigMap `frontend-nginx-conf` utilisant CoreDNS Kubernetes).
+- **`eia-smartfix-prod` (production)** : `backend 2/2`, `frontend 2/2`, `postgres 1/1` (`13` tables migrées par Flyway v28), `/healthz` `HTTP 200`, `/actuator/health/readiness` `{"status":"UP"}`, proxy `frontend -> /api/v1/equipment` `HTTP 401 UNAUTHORIZED`.
+- **Rollback démontré en live** (`eia-smartfix-staging/frontend`, rev 1 → rev 2 → `kubectl rollout undo`) : **terminé en `22,8 s`** (SLA < 300 s, zéro downtime `maxUnavailable: 0`, retour confirmé sur l'état initial).
+
+### D. Alertes Prometheus + Alertmanager testées en live (3 / 3)
+| Alerte | Condition | Transition observée | Alertmanager | Restauration |
+|--------|-----------|---------------------|--------------|--------------|
+| **`BackendDown`** | `up == 0` (`for: 1m`) | `pending` (t+30s) → **`firing`** (t+90s) | `active / critical` | `eia-backend healthy` (85s), cible `up` |
+| **`PostgresDown`** | `pg_up == 0` (`for: 1m`) | `pending` (t+40s) → **`firing`** (t+100s) | `active / critical` | `eia-postgres healthy` (10s), cible `up` |
+| **`HighHttpErrorRate`** | `5xx > 5%` (`for: 2m`) | `pending` (t+40s) → **`firing`** (t+160s) | `active / critical` | Cibles `3/3 up` |
+
+### E. Limites transparentes (hors périmètre local gratuit)
+- **Cloud AWS (`terraform apply`)** : modules et scripts prêts et validés en syntaxe CI (`fmt`/`validate`/`--syntax-check`), mais non déployés sur un compte AWS réel (déploiement Kubernetes validé en réel sur cluster local `kind`).
+- **SonarCloud / SonarQube distant** : configuration et artifacts de couverture prêts ; upload activé dès ajout des secrets `SONAR_TOKEN` et `SONAR_HOST_URL`.
+- **`.trivyignore` backend** : 13 CVE transitives liées à Spring Boot `3.3.5` (Tomcat 10.1 / Spring Security 6.3 / Spring Framework 6.1) temporairement documentées en attendant une migration majeure vers Spring Boot `3.5`/`4.0` ; l'image frontend est à **0 CVE critique** (`nginx-unprivileged:1.29-alpine3.23` + `brotli-libs` mis à jour).
+- **HPA sur `kind`** : manifeste valide, métriques `<unknown>` tant que `metrics-server` n'est pas installé sur le cluster local.

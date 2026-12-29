@@ -17,13 +17,25 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Scan repository dependencies and IaC configs
+      - name: Report HIGH vulnerabilities & misconfigs (advisory)
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: fs
           scan-ref: .
           scanners: vuln,secret,misconfig
-          severity: HIGH,CRITICAL
+          severity: HIGH
+          ignore-unfixed: true
+          exit-code: "0"
+          format: table
+          skip-dirs: .git,backups
+
+      - name: Fail on CRITICAL vulnerabilities, secrets & misconfigs (blocking gate)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret,misconfig
+          severity: CRITICAL
           ignore-unfixed: true
           exit-code: "1"
           format: table

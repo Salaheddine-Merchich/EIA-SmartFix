@@ -13,8 +13,9 @@ configMapGenerator:
       disableNameSuffixHash: true
     literals:
       - SPRING_PROFILES_ACTIVE=prod
-      - APP_COOKIE_SECURE=true
-      - CORS_ALLOWED_ORIGINS=https://eia-smartfix.local
+      # HTTP nip.io mode on Azure student K3s (set true + restore TLS when attaching a custom domain)
+      - APP_COOKIE_SECURE=false
+      - CORS_ALLOWED_ORIGINS=http://prod.158.158.77.35.nip.io
 
 images:
   - name: ghcr.io/salaheddine-merchich/eia-smartfix-backend
@@ -31,6 +32,23 @@ patches:
         path: /metadata/name
         value: eia-smartfix-prod
   - target:
+      kind: Ingress
+      name: eia-smartfix-ingress
+    patch: |-
+      - op: remove
+        path: /metadata/annotations/cert-manager.io~1cluster-issuer
+      - op: replace
+        path: /metadata/annotations/nginx.ingress.kubernetes.io~1ssl-redirect
+        value: "false"
+      - op: replace
+        path: /metadata/annotations/nginx.ingress.kubernetes.io~1force-ssl-redirect
+        value: "false"
+      - op: remove
+        path: /spec/tls
+      - op: replace
+        path: /spec/rules/0/host
+        value: prod.158.158.77.35.nip.io
+  - target:
       kind: HorizontalPodAutoscaler
       name: backend-hpa
     patch: |-
@@ -39,14 +57,23 @@ patches:
         value: 2
       - op: replace
         path: /spec/maxReplicas
-        value: 6
+        value: 3
+      - op: replace
+        path: /spec/metrics/1/resource/target/averageUtilization
+        value: 90
   - target:
       kind: Deployment
       name: backend
     patch: |-
       - op: replace
+        path: /spec/template/spec/containers/0/resources/requests/cpu
+        value: 100m
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/requests/memory
+        value: 768Mi
+      - op: replace
         path: /spec/template/spec/containers/0/resources/limits/cpu
-        value: "2"
+        value: "1"
       - op: replace
         path: /spec/template/spec/containers/0/resources/limits/memory
-        value: 2Gi
+        value: 1Gi

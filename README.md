@@ -11,8 +11,8 @@ Plateforme web collaborative pour la gestion, l'historisation et l'assistance IA
 | Base de données | PostgreSQL 16 + pgvector (hôte : port **15432**) |
 | IA | Ollama (nomic-embed-text + llama3.2) — RAG on-premise |
 | Déploiement | Docker Compose (local) & Kubernetes Kustomize (`dev`, `staging`, `prod`) |
-| IaC | Terraform (modules + état distant S3/DynamoDB) + Ansible (rôles idempotents) |
-| CI/CD & DevSecOps | GitHub Actions (`.github/workflows/`) — Gitleaks, Semgrep, JaCoCo, SonarQube, Trivy, GHCR, CD avec validation prod & rollback < 5 min |
+| IaC | Terraform Azure (`infra/terraform-azure/`) & AWS (`infra/terraform/`, modules + état distant verrouillé) + Ansible (rôles idempotents) |
+| CI/CD & DevSecOps | GitHub Actions (`.github/workflows/`) — Gitleaks, Semgrep, JaCoCo, SonarCloud, Trivy, GHCR, CD avec validation prod & rollback < 5 min |
 | Monitoring & Logs | Spring Boot Actuator + Prometheus + Grafana + Alertmanager + Loki/Promtail |
 
 ## Chaîne DevOps (CI/CD, IaC, Cloud, Monitoring)
@@ -20,6 +20,21 @@ Plateforme web collaborative pour la gestion, l'historisation et l'assistance IA
 - Guide complet d'installation, pipeline, rollback et tests d'alertes : [docs/DEVOPS.md](docs/DEVOPS.md)
 - Rapport de conformité au cahier des charges EMSI : [docs/RAPPORT_DEVOPS.md](docs/RAPPORT_DEVOPS.md)
 - Commandes rapides : `Makefile` (`make ci-local`, `make monitoring-up`, `make k8s-render`, `make infra-up ENV=staging`, `make rollback ENV=staging`, `make test-alerts`)
+
+### Déploiement Cloud Azure (K3s — Azure for Students)
+
+- **IaC** : `infra/terraform-azure/` (`rg-eia-smartfix-cloud`, région `spaincentral`, VM `Standard_D2s_v4` + VNet/NSG/IP statique `158.158.77.35` + Storage Account privé pour backups).
+- **Cluster Kubernetes** : K3s `v1.31.4+k3s1` (`kernel 7.0.0-1027-azure`) + `ingress-nginx` + `metrics-server` (HPA actif).
+- **URLs publiques (quand la VM est démarrée)** :
+  - Staging (Recette) : http://staging.158.158.77.35.nip.io
+  - Production : http://prod.158.158.77.35.nip.io *(comptes démo verrouillés par `V20`)*
+- **CI/CD & Rollback live sur Azure** :
+  - Déploiement réel `staging` + barrière `production` (`waiting`) : run `52623608906`
+  - Rollback réel GitHub Actions (`dry_run=false`, `21,8 s`) : run `52621216395`
+- **Cycle de vie (économie crédit étudiant)** :
+  - Pause : `az vm deallocate -g rg-eia-smartfix-cloud -n vm-eia-smartfix-cloud-k3s`
+  - Reprise : `az vm start -g rg-eia-smartfix-cloud -n vm-eia-smartfix-cloud-k3s`
+  - Recréer / détruire : `scripts/azure-infra-up.sh` / `scripts/azure-infra-destroy.sh`
 
 ## Architecture
 

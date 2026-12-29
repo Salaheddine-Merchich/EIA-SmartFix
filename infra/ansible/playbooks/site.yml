@@ -13,3 +13,34 @@
     - role: k3s
     - role: monitoring
       when: install_monitoring_stack | bool
+
+- name: Join K3s worker agents to control plane (when node_count > 1)
+  hosts: k3s_agents
+  become: true
+  vars:
+    k3s_server_host: "{{ groups['k3s_server'][0] }}"
+    k3s_server_ip: "{{ hostvars[k3s_server_host]['ansible_default_ipv4']['address'] | default(hostvars[k3s_server_host]['ansible_host']) }}"
+  tasks:
+    - name: Check if K3s agent is already installed
+      ansible.builtin.stat:
+        path: /usr/local/bin/k3s
+      register: k3s_agent_bin
+
+    - name: Join K3s cluster as worker agent (idempotent)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        curl -sfL https://get.k3s.io | \
+          INSTALL_K3S_VERSION="{{ k3s_version }}" \
+          K3S_URL="https://{{ k3s_server_ip }}:6443" \
+          K3S_TOKEN="{{ hostvars[k3s_server_host]['k3s_node_token'] }}" \
+          sh -s - agent
+      args:
+        executable: /bin/bash
+      no_log: true
+      when: not k3s_agent_bin.stat.exists
+
+    - name: Ensure K3s agent service is active and enabled
+      ansible.builtin.service:
+        name: k3s-agent
+        state: started
+        enabled: true

@@ -1,0 +1,9 @@
+# Copy to backend.tf after running bootstrap/ to enable locked remote state in Azure Blob Storage.
+# terraform {
+#   backend "azurerm" {
+#     resource_group_name  = "rg-eia-smartfix-tfstate"
+#     storage_account_name = "steiasmartfixtfstateXXXX"
+#     container_name       = "tfstate"
+#     key                  = "k3s.terraform.tfstate"
+#   }
+# }

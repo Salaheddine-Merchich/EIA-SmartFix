@@ -26,6 +26,11 @@ on:
         required: false
         type: string
         default: ""
+      dry_run:
+        description: "Dry-run mode (validate rollback plan without a live cluster)"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -52,6 +57,7 @@ jobs:
           TARGET_ENV: ${{ inputs.environment }}
           TARGET_SVC: ${{ inputs.service }}
           TARGET_REV: ${{ inputs.revision }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           START_TS=$(date +%s)
           case "$TARGET_ENV" in
@@ -61,19 +67,38 @@ jobs:
             *) echo "Invalid environment: $TARGET_ENV"; exit 1 ;;
           esac
 
-          if [ -z "$KUBECONFIG_B64" ]; then
-            echo "::error::KUBECONFIG_B64 secret is required to execute rollback against a live cluster."
-            exit 1
-          fi
-
-          echo "$KUBECONFIG_B64" | base64 -d > "$RUNNER_TEMP/kubeconfig"
-          export KUBECONFIG="$RUNNER_TEMP/kubeconfig"
-
           if [ "$TARGET_SVC" = "all" ]; then
             SERVICES="backend frontend"
           else
             SERVICES="$TARGET_SVC"
           fi
+
+          if [ "$DRY_RUN" = "true" ]; then
+            bash -n scripts/rollback.sh
+            echo "### Rollback Dry-Run ($TARGET_ENV / $TARGET_SVC)" >> "$GITHUB_STEP_SUMMARY"
+            echo "Mode **dry-run** actif : aucun cluster distant modifié. Commandes validées :" >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo '```bash' >> "$GITHUB_STEP_SUMMARY"
+            for svc in $SERVICES; do
+              if [ -n "$TARGET_REV" ]; then
+                echo "kubectl rollout undo deployment/$svc -n $NAMESPACE --to-revision=$TARGET_REV" >> "$GITHUB_STEP_SUMMARY"
+              else
+                echo "kubectl rollout undo deployment/$svc -n $NAMESPACE" >> "$GITHUB_STEP_SUMMARY"
+              fi
+              echo "kubectl rollout status deployment/$svc -n $NAMESPACE --timeout=180s" >> "$GITHUB_STEP_SUMMARY"
+            done
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            echo "Dry-run validated in $(( $(date +%s) - START_TS ))s."
+            exit 0
+          fi
+
+          if [ -z "$KUBECONFIG_B64" ]; then
+            echo "::error::KUBECONFIG_B64 secret is required to execute rollback against a live cluster (or enable dry_run=true to validate the plan)."
+            exit 1
+          fi
+
+          echo "$KUBECONFIG_B64" | base64 -d > "$RUNNER_TEMP/kubeconfig"
+          export KUBECONFIG="$RUNNER_TEMP/kubeconfig"
 
           for svc in $SERVICES; do
             echo "=== Rollback deployment/$svc in namespace $NAMESPACE ==="

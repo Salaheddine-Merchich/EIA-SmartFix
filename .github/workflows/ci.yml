@@ -203,8 +203,12 @@ jobs:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
         run: |
-          if [ -n "$SONAR_TOKEN" ] && [ -n "$SONAR_HOST_URL" ]; then
+          if [ -n "$SONAR_TOKEN" ] && [ -n "$SONAR_HOST_URL" ] && \
+             { [ "${{ github.ref }}" = "refs/heads/main" ] || [ "${{ github.event_name }}" = "pull_request" ]; }; then
             echo "configured=true" >> "$GITHUB_OUTPUT"
+          elif [ -n "$SONAR_TOKEN" ] && [ -n "$SONAR_HOST_URL" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "SonarCloud Free plan analyzes \`main\` and Pull Requests — skipping non-main branch push." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "configured=false" >> "$GITHUB_OUTPUT"
             echo "SonarQube secrets (SONAR_TOKEN / SONAR_HOST_URL) not configured yet — skipping remote upload." >> "$GITHUB_STEP_SUMMARY"
@@ -227,6 +231,7 @@ jobs:
         if: steps.check_sonar.outputs.configured == 'true'
         uses: SonarSource/sonarqube-scan-action@v4
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
 

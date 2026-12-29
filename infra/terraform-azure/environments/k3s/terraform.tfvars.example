@@ -1,0 +1,5 @@
+location             = "francecentral"
+vm_size              = "Standard_B2s"
+allowed_ssh_cidr     = "YOUR_PUBLIC_IP/32"
+allowed_k8s_api_cidr = "YOUR_PUBLIC_IP/32"
+ssh_public_key       = "ssh-ed25519 AAAA... eia-smartfix-azure"

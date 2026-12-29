@@ -42,6 +42,7 @@ credentials.json
 *.tfvars
 !*.tfvars.example
 infra/terraform/environments/*/backend.tf
+infra/terraform-azure/environments/*/backend.tf
 infra/ansible/inventory/hosts.ini
 
 # Dumps / logs

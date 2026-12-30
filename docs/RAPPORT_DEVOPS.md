@@ -74,10 +74,12 @@
 
 ## 4. Preuves d'exécution et métriques mesurées (28–29 décembre 2026)
 
-### A. Gouvernance GitHub & CI/CD
+### A. Gouvernance GitHub, CI/CD & Qualité (SonarCloud)
 - **Branche `main` protégée** : `protected: true`, `strict: true`, PR obligatoire, `enforce_admins: true`, **9 status checks requis**, force-push et suppression bloqués.
 - **Environnement `production` protégé** : `required_reviewers: ["Salaheddine-Merchich"]`, restreint aux branches protégées (`branch_policy`).
-- **Pipeline `ci.yml` vert sur `main`** (merge PR #6, commit `825a2e9`, durée `5m 52s`, `6 artifacts`) : Gitleaks, Semgrep, Maven/JaCoCo, Vitest/Build, Trivy FS, IaC/Hadolint/Terraform/Ansible/Kustomize/Promtool, SonarQube (skip propre sans token), Docker Build/Scan/Push GHCR (`backend` + `frontend`), `Deploy STAGING` et `Deploy PRODUCTION`.
+- **3 workflows GitHub Actions verts** : `ci.yml`, `rollback.yml` (`dry_run` explicite), `security.yml` (run `52601655801`, `56s`, 0 `CRITICAL`, 0 secret).
+- **SonarCloud connecté & vert** (`sonarqube-scan-action@v6`, organisation `salaheddine-merchich`) avec import réel de couverture **JaCoCo** et **Vitest `lcov.info`**.
+- **Pipeline `ci.yml` live sur `main`** (merge PR #12, commit `100362c`, run **`52623608906`**) : **10/10 jobs CI/Sécurité/Sonar/Docker verts**, **`Deploy to STAGING / Recette`** réussi en réel sur **Azure K3s** via `KUBECONFIG_B64` (`1m 41s`), et **`Deploy to PRODUCTION`** en **`waiting for review`** (approbation manuelle CD-01).
 
 ### B. Tests & couverture mesurée
 - **Backend** (`mvn -B verify`, incluant Testcontainers `pgvector:pg16` et ArchUnit) : **306 / 306 tests réussis** (0 échec, 0 erreur, 0 ignoré).
@@ -86,10 +88,14 @@
 - **Correctif `Locale.ROOT`** : `PgInterventionTextSearchAdapter.java` corrigé pour garantir le séparateur décimal `.` en SQL sur JVM locale française.
 - **RAG benchmark live** (`/api/v1/ai/assist`, Ollama local) : latence moyenne **237,7 ms** (< 300 ms SLA, min 92 ms, max 1 951 ms à froid), **`Precision@3` = 16 / 20 (80 %)**.
 
-### C. Déploiement Kubernetes réel (`kind` v1.37.0) & Rollback (CD-02)
-- **`eia-smartfix-staging` (recette)** : `backend 2/2`, `frontend 2/2`, `postgres 1/1` (`13` tables migrées par Flyway v28), `/healthz` `HTTP 200`, `/actuator/health/readiness` `{"status":"UP"}`, proxy `frontend -> /api/v1/equipment` `HTTP 401 UNAUTHORIZED` (ConfigMap `frontend-nginx-conf` utilisant CoreDNS Kubernetes).
-- **`eia-smartfix-prod` (production)** : `backend 2/2`, `frontend 2/2`, `postgres 1/1` (`13` tables migrées par Flyway v28), `/healthz` `HTTP 200`, `/actuator/health/readiness` `{"status":"UP"}`, proxy `frontend -> /api/v1/equipment` `HTTP 401 UNAUTHORIZED`.
-- **Rollback démontré en live** (`eia-smartfix-staging/frontend`, rev 1 → rev 2 → `kubectl rollout undo`) : **terminé en `22,8 s`** (SLA < 300 s, zéro downtime `maxUnavailable: 0`, retour confirmé sur l'état initial).
+### C. Déploiement Cloud réel sur Azure (K3s) & Rollback (CD-02)
+- **Infrastructure Azure (Terraform `infra/terraform-azure/`, PR #12)** : **7 ressources `Succeeded`** dans `rg-eia-smartfix-cloud` (`spaincentral`) — VM `vm-eia-smartfix-cloud-k3s` (`Standard_D2s_v4`, 2 vCPU / 8 Go RAM, Ubuntu 24.04), IP publique statique **`158.158.77.35`**, VNet/NSG/NIC, disque OS et Storage Account privé `steiasmartfixcloh7kkyq` (`network_rules` `Deny` par défaut, `TLS1_2`, versioning activé).
+- **Cluster K3s Azure** : `v1.31.4+k3s1`, kernel **`7.0.0-1027-azure`**, IP privée `10.20.1.4`, `ingress-nginx` v1.12.1 + `metrics-server`.
+- **`eia-smartfix-staging` (recette)** : http://staging.158.158.77.35.nip.io — `backend 2/2`, `frontend 2/2`, `postgres 1/1` (`13` tables Flyway), `0` restart, `/healthz` `HTTP 200`, `/api/v1/equipment` `HTTP 401`.
+- **`eia-smartfix-prod` (production)** : http://prod.158.158.77.35.nip.io — `backend 2/2`, `frontend 2/2`, `postgres 1/1` (`13` tables Flyway), `0` restart, `/healthz` `HTTP 200`, `/api/v1/equipment` `HTTP 401` (comptes démo verrouillés par `V20`).
+- **Autoscaling HPA vérifié en réel** : sur `eia-smartfix-prod`, `backend-hpa` est passé automatiquement de **2 → 3 → 2 réplicas** selon la charge.
+- **Rollback réel GitHub Actions sur Azure (`dry_run=false`, run `52621216395`)** : `kubectl rollout undo deployment/frontend -n eia-smartfix-staging` terminé en **`21,8 s`** (run total `34s`, SLA < 300 s, zéro downtime).
+- *(Également validé au préalable sur cluster local `kind` v1.37.0 avec rollback en `22,8 s`.)*
 
 ### D. Alertes Prometheus + Alertmanager testées en live (3 / 3)
 | Alerte | Condition | Transition observée | Alertmanager | Restauration |
@@ -98,8 +104,9 @@
 | **`PostgresDown`** | `pg_up == 0` (`for: 1m`) | `pending` (t+40s) → **`firing`** (t+100s) | `active / critical` | `eia-postgres healthy` (10s), cible `up` |
 | **`HighHttpErrorRate`** | `5xx > 5%` (`for: 2m`) | `pending` (t+40s) → **`firing`** (t+160s) | `active / critical` | Cibles `3/3 up` |
 
-### E. Limites transparentes (hors périmètre local gratuit)
-- **Cloud AWS (`terraform apply`)** : modules et scripts prêts et validés en syntaxe CI (`fmt`/`validate`/`--syntax-check`), mais non déployés sur un compte AWS réel (déploiement Kubernetes validé en réel sur cluster local `kind`).
-- **SonarCloud / SonarQube distant** : configuration et artifacts de couverture prêts ; upload activé dès ajout des secrets `SONAR_TOKEN` et `SONAR_HOST_URL`.
+### E. Limites transparentes (hors périmètre gratuit / étudiant)
+- **Cloud AWS (`infra/terraform/`)** : modules et scripts prêts et validés en syntaxe CI (`fmt`/`validate`/`--syntax-check`), mais non appliqués sur AWS — remplacés par un déploiement cloud réel gratuit sur **Azure for Students** (`infra/terraform-azure/`).
+- **Remote state Azure (`bootstrap/main.tf`)** : configuration Storage Account verrouillé validée (`fmt`/`validate`/Trivy OK), prête pour bascule `backend "azurerm"` ; déploiement actuel effectué avec état local.
+- **IA (Ollama) & Monitoring (Prometheus/Grafana/Loki)** : exécutés sur Docker Compose local pour respecter les limites de la VM étudiante gratuite (2 vCPU / 8 Go) ; les modèles Email/Slack d'Alertmanager restent commentés (aucun SMTP/webhook configuré).
+- **TLS domaine personnalisé** : les overlays `staging` et `prod` tournent en HTTP via `nip.io` (absence de nom de domaine acheté) ; `cert-manager` et `APP_COOKIE_SECURE=true` sont documentés pour activation dès ajout d'un domaine.
 - **`.trivyignore` backend** : 13 CVE transitives liées à Spring Boot `3.3.5` (Tomcat 10.1 / Spring Security 6.3 / Spring Framework 6.1) temporairement documentées en attendant une migration majeure vers Spring Boot `3.5`/`4.0` ; l'image frontend est à **0 CVE critique** (`nginx-unprivileged:1.29-alpine3.23` + `brotli-libs` mis à jour).
-- **HPA sur `kind`** : manifeste valide, métriques `<unknown>` tant que `metrics-server` n'est pas installé sur le cluster local.
